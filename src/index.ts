@@ -1,0 +1,143 @@
+import { apiBus } from './apiBus';
+import {
+  FLAG_BLOCK_COMMENT,
+  FLAG_BLOCK_VIDEO,
+  FLAG_MONITOR,
+  FLAG_WHITELIST,
+  MONITOR_MAX_PAGES,
+} from './constants';
+import { blockVideos, disconnectObservers, observeVideos, shieldComments } from './core';
+import { debugInspect, debugPageCoverage } from './debug';
+import { isDebugEnabled, loggers, setDebug } from './logger';
+import { clearMonitorState, processMonitor } from './monitor';
+import { resetSessionState, sessionState, state } from './state';
+import { exportData, importData, importDataFromFile } from './transfer';
+import { getButtonAction, initBlockButton, setButtonAction } from './ui/button';
+import {
+  addUid,
+  clearFollowCacheStore,
+  clearLocalStorage,
+  clearPageCache,
+  clearUidStore,
+  closeDB,
+  deleteDatabase,
+  getPageCache,
+  getUidFlags,
+  invalidateCache,
+  refreshPageCache,
+  refreshUids,
+  removeUid,
+} from './storage';
+
+/** 清空所有数据：IndexedDB（仅清空记录不删库）、localStorage、内存缓存，脚本继续正常运行 */
+export async function resetData(): Promise<void> {
+  await clearUidStore();
+  await clearFollowCacheStore();
+  clearLocalStorage();
+  clearPageCache();
+  clearMonitorState();
+  resetSessionState();
+  loggers.core.info('数据已重置（数据库已清空，脚本继续运行）');
+}
+
+/**
+ * 彻底卸载：删除数据库、清空 localStorage、断开 Observer、设置全局锁。
+ * 调用后脚本停摆，用户应刷新页面并删除脚本。
+ */
+export async function uninstall(): Promise<void> {
+  // 1. 关闭现有连接
+  closeDB();
+  // 2. 删除数据库
+  await deleteDatabase();
+  // 3. 断开 Observer
+  disconnectObservers();
+  // 4. 清空 localStorage
+  clearLocalStorage();
+  // 5. 清空内存
+  clearPageCache();
+  clearMonitorState();
+  resetSessionState();
+  // 6. 设置卸载锁（最后一步）
+  state.uninstalled = true;
+  loggers.core.info('BiliBlock 已完全卸载。请刷新页面或移除 Tampermonkey 脚本。');
+}
+
+/* ========== 调试开关 ========== */
+interface BiliBlockDebug {
+  addUid: typeof addUid;
+  removeUid: typeof removeUid;
+  getUidFlags: typeof getUidFlags;
+  refreshPageCache: typeof refreshPageCache;
+  refreshUids: typeof refreshUids;
+  invalidateCache: typeof invalidateCache;
+  apiBus: typeof apiBus;
+  resetData: typeof resetData;
+  uninstall: typeof uninstall;
+  FLAG_BLOCK_COMMENT: number;
+  FLAG_BLOCK_VIDEO: number;
+  FLAG_WHITELIST: number;
+  FLAG_MONITOR: number;
+  MONITOR_MAX_PAGES: number;
+  readonly sessionState: typeof sessionState;
+  readonly pageCache: Map<string, number>;
+  readonly debugEnabled: boolean;
+  setDebug: typeof setDebug;
+  debugInspect: typeof debugInspect;
+  debugPageCoverage: typeof debugPageCoverage;
+  setButtonAction: typeof setButtonAction;
+  getButtonAction: typeof getButtonAction;
+  exportData: typeof exportData;
+  importData: typeof importData;
+  importDataFromFile: typeof importDataFromFile;
+}
+
+declare global {
+  interface Window {
+    BiliBlock?: BiliBlockDebug;
+  }
+}
+
+window.BiliBlock = {
+  addUid,
+  removeUid,
+  getUidFlags,
+  refreshPageCache,
+  refreshUids,
+  invalidateCache,
+  apiBus,
+  resetData,
+  uninstall,
+  FLAG_BLOCK_COMMENT,
+  FLAG_BLOCK_VIDEO,
+  FLAG_WHITELIST,
+  FLAG_MONITOR,
+  MONITOR_MAX_PAGES,
+  get sessionState() {
+    return sessionState;
+  },
+  get pageCache() {
+    return getPageCache();
+  },
+  get debugEnabled() {
+    return isDebugEnabled();
+  },
+  setDebug,
+  debugInspect,
+  debugPageCoverage,
+  setButtonAction,
+  getButtonAction,
+  exportData,
+  importData,
+  importDataFromFile,
+};
+
+/* ========== 入口 ========== */
+(function entry() {
+  if (window.top !== window.self) return;
+  loggers.core.info('脚本已加载');
+  initBlockButton();
+  void blockVideos();
+  observeVideos();
+  void shieldComments();
+  void processMonitor();
+})();

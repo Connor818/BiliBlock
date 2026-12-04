@@ -21,13 +21,13 @@ let _db: IDBDatabase | null = null;
 let _pageCache = new Map<string, number>();
 
 /** 打开并返回 IndexedDB 连接 */
-export function getDB(): Promise<IDBDatabase> {
+export function getDB(retried = false): Promise<IDBDatabase> {
   if (state.uninstalled) return Promise.reject(new Error('BiliBlock 已卸载'));
   if (_db) return Promise.resolve(_db);
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result;
+    request.onupgradeneeded = () => {
+      const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'uid' });
       }
@@ -46,7 +46,20 @@ export function getDB(): Promise<IDBDatabase> {
       resolve(db);
     };
     request.onerror = (event) => {
-      reject((event.target as IDBOpenDBRequest).error);
+      const error = (event.target as IDBOpenDBRequest).error;
+      // 本地残留了更高版本的旧数据库（IndexedDB 不支持降级打开）：
+      // 删除后按当前版本重建一次，避免脚本完全不可用
+      if (!retried && error?.name === 'VersionError') {
+        loggers.core.warn('检测到更高版本的旧数据库，正在删除并重建…');
+        const delReq = indexedDB.deleteDatabase(DB_NAME);
+        delReq.onsuccess = () => resolve(getDB(true));
+        delReq.onerror = () => reject(delReq.error ?? error);
+        delReq.onblocked = () => {
+          loggers.core.warn('旧数据库删除被阻塞，请关闭其他 B 站标签页后刷新');
+        };
+        return;
+      }
+      reject(error);
     };
   });
 }

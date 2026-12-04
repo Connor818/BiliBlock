@@ -13,8 +13,15 @@ export interface UidEntry {
   flags: number;
 }
 
-/** 纯 UID 列表（未携带 flags）时使用的默认标记：屏蔽评论 + 屏蔽视频 */
-export const FALLBACK_FLAGS = 1 | 2;
+/**
+ * 纯 UID 列表（未携带 flags）时使用的默认标记：屏蔽评论 + 屏蔽视频。
+ * 注意：本模块刻意保持零依赖，故此处硬编码，需与 src/constants.ts 的
+ * FLAG_BLOCK_COMMENT | FLAG_BLOCK_VIDEO 保持一致（1 << 2 | 1 << 3 = 12）。
+ */
+export const FALLBACK_FLAGS = (1 << 2) | (1 << 3);
+
+/** 导出 JSON 的格式版本（供将来格式演进使用） */
+export const PAYLOAD_VERSION = 1;
 
 export type ExportFormat = 'json' | 'csv' | 'uids';
 export type ParseFormat = 'json' | 'csv' | 'text';
@@ -260,7 +267,7 @@ export function parseEntries(
 export function makePayload(entries: UidEntry[], now: number = Date.now()): ExportPayload {
   return {
     app: 'BiliBlock',
-    version: 1,
+    version: PAYLOAD_VERSION,
     exportedAt: new Date(now).toISOString(),
     count: entries.length,
     entries,

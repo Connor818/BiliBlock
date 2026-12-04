@@ -96,7 +96,7 @@ export async function exportData(options: ExportOptions = {}): Promise<string> {
  *
  * @example
  * await BiliBlock.importData('12345678\n23456789')                 // 纯 UID 列表
- * await BiliBlock.importData('12345678,1\n23456789,12', { mode: 'merge' })
+ * await BiliBlock.importData('12345678,4\n23456789,3', { mode: 'merge' })
  * await BiliBlock.importData(jsonText, { mode: 'replace' })        // 整体替换
  */
 export async function importData(

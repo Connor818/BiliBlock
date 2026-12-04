@@ -2,11 +2,14 @@
  * 全局常量：标记位、日志级别、存储键名等
  */
 
-/** 位掩码标记常量（每个标记占一个二进制位） */
-export const FLAG_BLOCK_COMMENT = 1; // 屏蔽评论
-export const FLAG_BLOCK_VIDEO = 2; // 屏蔽视频
-export const FLAG_WHITELIST = 4; // 白名单（与 block 互斥，优先于 block）
-export const FLAG_MONITOR = 8; // 监控（自动屏蔽其关注者）
+/**
+ * 位掩码标记常量（每个标记占一个二进制位）
+ * 位 0：白名单 / 位 1：监控 / 位 2：屏蔽评论 / 位 3：屏蔽视频
+ */
+export const FLAG_WHITELIST = 1 << 0; // 白名单（与 block 互斥，优先于 block）
+export const FLAG_MONITOR = 1 << 1; // 监控（自动屏蔽其关注者）
+export const FLAG_BLOCK_COMMENT = 1 << 2; // 屏蔽评论
+export const FLAG_BLOCK_VIDEO = 1 << 3; // 屏蔽视频
 
 export const LOG_LEVEL = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 } as const;
 
@@ -27,7 +30,8 @@ export const DB_NAME = 'BiliBlock';
 export const STORE_NAME = 'uids';
 /** 关注列表检查记录仓库（uid → checkedAt，用于跨会话去重） */
 export const FOLLOW_CACHE_STORE = 'followCache';
-export const DB_VERSION = 2;
+/** 数据库版本 */
+export const DB_VERSION = 1;
 
 /** localStorage 相关键名 */
 export const LS_PREFIX = 'BiliBlock';

@@ -1,5 +1,7 @@
 {
   "name": "BiliBlock",
+  "version": "0.1.0",
+  "packageManager": "pnpm@11.23.0",
   "type": "module",
   "private": true,
   "author": "Connor818",

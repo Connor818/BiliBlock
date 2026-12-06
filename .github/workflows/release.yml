@@ -1,0 +1,166 @@
+name: release
+
+# 推送 v* 标签时触发：标签名即版本号 → 构建 → 发布 Release → 把版本号提交回默认分支
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 需要完整 tag 历史来判断版本是否递增
+
+      # pnpm 版本来自 package.json 的 packageManager 字段
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # 标签即版本号：v1.2.3 → 1.2.3，并校验格式与递增
+      - name: Resolve version from tag
+        id: version
+        run: |
+          NEW="${GITHUB_REF_NAME#v}"
+
+          if ! printf '%s' "$NEW" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "::error::标签必须形如 v1.2.3（当前：${GITHUB_REF_NAME}）"
+            exit 1
+          fi
+
+          # 已发布的最高版本（排除当前标签）
+          BASE="$(git tag -l 'v*' \
+            | sed 's/^v//' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
+            | grep -vxF "$NEW" \
+            | sort -V \
+            | tail -1)"
+
+          if [ -n "$BASE" ]; then
+            if ! node -e '
+              const [a, b] = process.argv.slice(1).map((v) => v.split(".").map(Number));
+              for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) process.exit(a[i] > b[i] ? 0 : 1);
+              process.exit(1);
+            ' "$NEW" "$BASE"; then
+              echo "::error::版本 $NEW 必须大于已发布的最高版本 $BASE"
+              exit 1
+            fi
+            echo "上一个版本：$BASE → 本次：$NEW"
+          else
+            echo "没有历史版本，本次：$NEW"
+          fi
+
+          echo "version=$NEW" >> "$GITHUB_OUTPUT"
+
+      - name: Apply version to package.json
+        run: npm pkg set "version=${{ steps.version.outputs.version }}"
+
+      - name: Build
+        run: pnpm build
+
+      - name: Verify artifacts
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ls -l dist
+          test -f dist/BiliBlock.user.js
+          test -f dist/BiliBlock.meta.js
+          grep -Eq "@version[[:space:]]+${VERSION//./\\.}([[:space:]]|$)" dist/BiliBlock.user.js
+
+      # 用「上一个版本 tag → 本次 tag」之间的提交生成 Release 正文
+      # （GitHub 自带的自动 notes 只列合并的 PR，本项目直接向 master 提交，故自行生成）
+      - name: Build release notes from commits
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          URL="https://github.com/${GITHUB_REPOSITORY}"
+
+          # 上一个已发布版本：按版本号排序并排除当前 tag（不能用字典序，否则 v1.10.0 会排在 v1.9.0 之后）
+          PREV="$(git tag --sort=-v:refname \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | grep -vxF "$TAG" \
+            | head -1)"
+
+          COMMITS=""
+          if [ -n "$PREV" ]; then
+            COMMITS="$(git log "$PREV..$SHA" --no-merges \
+              --pretty="- %s ([%h]($URL/commit/%H))" \
+              | grep -v '^- chore(release)' || true)"
+          else
+            # 首次发布：只列最近 50 条，避免正文过长
+            COMMITS="$(git log "$SHA" --no-merges --max-count=50 \
+              --pretty="- %s ([%h]($URL/commit/%H))" \
+              | grep -v '^- chore(release)' || true)"
+          fi
+
+          {
+            echo "## 变更内容"
+            echo
+            if [ -n "$COMMITS" ]; then
+              printf '%s\n' "$COMMITS"
+            else
+              echo "_本次发布没有用户可见的提交变更_"
+            fi
+            echo
+            if [ -n "$PREV" ]; then
+              echo "**完整对比**：$URL/compare/$PREV...$TAG"
+            fi
+          } > release-notes.md
+
+          echo "----- release-notes.md -----"
+          cat release-notes.md
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          # 正文来自上一步生成的文件；关闭 GitHub 基于 PR 的自动生成，
+          # 避免与自定义正文混排，也避免重跑时覆盖
+          body_path: release-notes.md
+          generate_release_notes: false
+          files: |
+            dist/BiliBlock.user.js
+            dist/BiliBlock.meta.js
+
+      # 把版本号写回仓库，保证 package.json 与最新发布一致
+      - name: Commit version bump
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # 丢弃构建过程中对 package.json 的临时修改，切到默认分支最新代码
+          git fetch origin "$BRANCH"
+          git checkout -f -B "$BRANCH" "origin/$BRANCH"
+
+          npm pkg set "version=$VERSION"
+
+          if git diff --quiet -- package.json; then
+            echo "package.json 已经是 $VERSION，无需提交"
+            exit 0
+          fi
+
+          git add package.json
+          git commit -m "chore(release): v$VERSION"
+
+          # 若期间默认分支有他人提交，rebase 后重试一次
+          if ! git push origin "HEAD:$BRANCH"; then
+            echo "推送被拒绝，尝试 rebase 后重试"
+            git fetch origin "$BRANCH"
+            git rebase "origin/$BRANCH"
+            git push origin "HEAD:$BRANCH"
+          fi
+          echo "已将版本号 $VERSION 提交回 $BRANCH"

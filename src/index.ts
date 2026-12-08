@@ -6,26 +6,30 @@ import {
   FLAG_WHITELIST,
   MONITOR_MAX_PAGES,
 } from './constants';
-import { blockVideos, disconnectObservers, observeVideos, shieldComments } from './core';
-import { debugInspect, debugPageCoverage } from './debug';
+import { disconnectObservers, observePage } from './core';
+import { closeDB, deleteDatabase } from './db';
+import { debugInspect, debugPageCoverage, getPageBlockedStats } from './debug';
 import { isDebugEnabled, loggers, setDebug } from './logger';
 import { clearMonitorState, processMonitor } from './monitor';
+import { ensurePopularData, startPageDataCapture, stopPageDataCapture } from './pageData';
+import {
+  clearPageCache,
+  getPageCache,
+  getUidFlagsAsync,
+  invalidateCache,
+  refreshPageCache,
+  refreshUids,
+} from './pageCache';
+import { rescanPage } from './rescan';
 import { resetSessionState, sessionState, state } from './state';
 import { exportData, importData, importDataFromFile } from './transfer';
 import { getButtonAction, initBlockButton, setButtonAction } from './ui/button';
+import { startPassiveScanner, stopPassiveScanner } from './watcher';
 import {
   addUid,
   clearFollowCacheStore,
   clearLocalStorage,
-  clearPageCache,
   clearUidStore,
-  closeDB,
-  deleteDatabase,
-  getPageCache,
-  getUidFlags,
-  invalidateCache,
-  refreshPageCache,
-  refreshUids,
   removeUid,
 } from './storage';
 
@@ -49,8 +53,10 @@ export async function uninstall(): Promise<void> {
   closeDB();
   // 2. 删除数据库
   await deleteDatabase();
-  // 3. 断开 Observer
+  // 3. 停止定时扫描并断开所有 Observer
+  stopPassiveScanner();
   disconnectObservers();
+  stopPageDataCapture();
   // 4. 清空 localStorage
   clearLocalStorage();
   // 5. 清空内存
@@ -66,7 +72,10 @@ export async function uninstall(): Promise<void> {
 interface BiliBlockDebug {
   addUid: typeof addUid;
   removeUid: typeof removeUid;
-  getUidFlags: typeof getUidFlags;
+  /** 直接查 IndexedDB 读取某 UID 的标记位（替代旧的缓存版 getUidFlags） */
+  getUidFlagsAsync: typeof getUidFlagsAsync;
+  /** 统计当前页面下被屏蔽的用户数 */
+  getPageBlockedStats: typeof getPageBlockedStats;
   refreshPageCache: typeof refreshPageCache;
   refreshUids: typeof refreshUids;
   invalidateCache: typeof invalidateCache;
@@ -100,7 +109,8 @@ declare global {
 window.BiliBlock = {
   addUid,
   removeUid,
-  getUidFlags,
+  getUidFlagsAsync,
+  getPageBlockedStats,
   refreshPageCache,
   refreshUids,
   invalidateCache,
@@ -136,8 +146,10 @@ window.BiliBlock = {
   if (window.top !== window.self) return;
   loggers.core.info('脚本已加载');
   initBlockButton();
-  void blockVideos();
-  observeVideos();
-  void shieldComments();
+  startPageDataCapture(); // 捕获列表接口数据（热门页卡片无用户链接时需要）
+  observePage(); // document + Shadow DOM 监听
+  startPassiveScanner(); // 5 秒定时兜底扫描
+  void rescanPage(); // 首屏扫描（命中缓存里的映射即可立即生效）
+  void ensurePopularData({ force: true }); // 后台刷新映射，拿到后会自动补扫
   void processMonitor();
 })();

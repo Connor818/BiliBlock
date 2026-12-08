@@ -8,14 +8,14 @@ import {
 } from './constants';
 import { disconnectObservers, observePage } from './core';
 import { closeDB, deleteDatabase } from './db';
-import { debugInspect, debugPageCoverage } from './debug';
+import { debugInspect, debugPageCoverage, getPageBlockedStats } from './debug';
 import { isDebugEnabled, loggers, setDebug } from './logger';
 import { clearMonitorState, processMonitor } from './monitor';
 import { ensurePopularData, startPageDataCapture, stopPageDataCapture } from './pageData';
 import {
   clearPageCache,
   getPageCache,
-  getUidFlags,
+  getUidFlagsAsync,
   invalidateCache,
   refreshPageCache,
   refreshUids,
@@ -72,7 +72,10 @@ export async function uninstall(): Promise<void> {
 interface BiliBlockDebug {
   addUid: typeof addUid;
   removeUid: typeof removeUid;
-  getUidFlags: typeof getUidFlags;
+  /** 直接查 IndexedDB 读取某 UID 的标记位（替代旧的缓存版 getUidFlags） */
+  getUidFlagsAsync: typeof getUidFlagsAsync;
+  /** 统计当前页面下被屏蔽的用户数 */
+  getPageBlockedStats: typeof getPageBlockedStats;
   refreshPageCache: typeof refreshPageCache;
   refreshUids: typeof refreshUids;
   invalidateCache: typeof invalidateCache;
@@ -106,7 +109,8 @@ declare global {
 window.BiliBlock = {
   addUid,
   removeUid,
-  getUidFlags,
+  getUidFlagsAsync,
+  getPageBlockedStats,
   refreshPageCache,
   refreshUids,
   invalidateCache,

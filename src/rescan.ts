@@ -54,7 +54,11 @@ async function blockCardsByBvid(): Promise<number> {
       const bvid = extractBvid(card);
       if (!bvid) continue;
       const mid = lookupMidByBvid(bvid);
-      if (mid) candidates.push({ card, mid });
+      if (mid) {
+        // 热门页卡片没有用户链接，这里把作者补记进"本页用户"，供统计接口使用
+        sessionState.pageUids.add(mid);
+        candidates.push({ card, mid });
+      }
     }
   }
   if (candidates.length === 0) return 0;

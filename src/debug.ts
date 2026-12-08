@@ -1,3 +1,4 @@
+import { FLAG_BLOCK_COMMENT, FLAG_BLOCK_VIDEO, FLAG_WHITELIST } from './constants';
 import {
   collectPageUids,
   extractUID,
@@ -7,6 +8,7 @@ import {
 } from './dom';
 import { getUidFlags, getPageCache } from './pageCache';
 import { COMMENT_APP, VIDEO_CONTAINERS, VIDEO_LIST_CONTAINERS } from './selectors';
+import { sessionState } from './state';
 
 export interface DebugInspectResult {
   uid: string;
@@ -49,8 +51,36 @@ export function debugInspect(uid: string): DebugInspectResult {
   };
 }
 
-export interface PageCoverageReport {
-  url: string;
+export interface PageBlockedStats {
+  /** 本页出现过的用户数（去重，含通过 bvid 映射识别的热门页作者） */
+  pageUsers: number;
+  /** 其中命中屏蔽名单（屏蔽评论或视频，且不在白名单）的用户数 */
+  blockedUsers: number;
+  /** 这些用户的 UID 列表 */
+  blockedUserIds: string[];
+}
+
+/**
+ * 统计当前页面下被屏蔽的用户数。
+ * 用法：控制台执行 BiliBlock.getPageBlockedStats()
+ */
+export function getPageBlockedStats(): PageBlockedStats {
+  const blockedUserIds: string[] = [];
+  for (const uid of sessionState.pageUids) {
+    const flags = getUidFlags(uid);
+    if (flags & FLAG_WHITELIST) continue;
+    if (flags & (FLAG_BLOCK_COMMENT | FLAG_BLOCK_VIDEO)) {
+      blockedUserIds.push(uid);
+    }
+  }
+  return {
+    pageUsers: sessionState.pageUids.size,
+    blockedUsers: blockedUserIds.length,
+    blockedUserIds,
+  };
+}
+
+export interface PageCoverageReport {  url: string;
   userLinks: number;
   pageUids: string[];
   /** 评论组件是否存在 */

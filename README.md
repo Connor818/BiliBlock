@@ -56,6 +56,10 @@ await BiliBlock.importDataFromFile()
 // 屏蔽失效时诊断页面结构
 BiliBlock.debugPageCoverage()
 BiliBlock.debugInspect('12345678')
+
+// 查某用户的标记位（直接查数据库）/ 统计本页被屏蔽的用户数
+await BiliBlock.getUidFlagsAsync('12345678')
+BiliBlock.getPageBlockedStats()
 ```
 
 标记位：`1` 白名单、`2` 监控、`4` 屏蔽评论、`8` 屏蔽视频（可用 `|` 组合）。

@@ -5,9 +5,25 @@ import { loggers } from './logger';
 /** uid → flags（0 表示查询过但不在数据库） */
 const _pageCache = new Map<string, number>();
 
-/** 从缓存中读取标记位 */
+/** 从缓存中读取标记位（仅限本页扫描过的 UID；对外不暴露，用 getUidFlagsAsync 查库） */
 export function getUidFlags(uid: string): number {
   return _pageCache.get(uid) ?? 0;
+}
+
+/**
+ * 直接查数据库读取某 UID 的标记位（绕过页面缓存），并把结果同步回缓存。
+ * 供调试接口使用：任意 UID 都能查到真实值，不受"是否出现在当前页面"影响。
+ */
+export async function getUidFlagsAsync(uid: string): Promise<number> {
+  try {
+    const results = await batchQuery([uid]);
+    const flags = results.get(uid) ?? 0;
+    _pageCache.set(uid, flags);
+    return flags;
+  } catch (err) {
+    loggers.core.warn('查询 UID 标记位失败', err);
+    return 0;
+  }
 }
 
 /** 写入单条缓存（写库成功后同步） */

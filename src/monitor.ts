@@ -16,15 +16,10 @@ import {
   findVideoContainer,
 } from './dom';
 import { loggers } from './logger';
+import { getUidFlags, refreshPageCache } from './pageCache';
 import { sessionState, state } from './state';
-import {
-  addUid,
-  batchQuery,
-  getUidFlags,
-  loadFollowCache,
-  refreshPageCache,
-  saveFollowCheck,
-} from './storage';
+import { addUid, loadFollowCache, saveFollowCheck } from './storage';
+import { batchQuery } from './db';
 
 interface FollowingItem {
   mid: number | string;

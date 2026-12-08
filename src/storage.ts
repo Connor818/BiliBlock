@@ -1,6 +1,4 @@
 import {
-  DB_NAME,
-  DB_VERSION,
   FLAG_BLOCK_COMMENT,
   FLAG_BLOCK_VIDEO,
   FLAG_WHITELIST,
@@ -8,127 +6,15 @@ import {
   LS_PREFIX,
   STORE_NAME,
 } from './constants';
-import { collectPageUids } from './dom';
+import { getDB } from './db';
 import { planImport } from './importPlan';
 import type { ImportCounts, ImportMode, ImportPlan, UidEntry } from './importPlan';
 import { loggers } from './logger';
+import { clearPageCache, setUidFlags } from './pageCache';
+import { rescanPage } from './rescan';
 import { state } from './state';
 
 export type { ImportCounts, ImportMode, UidEntry } from './importPlan';
-
-let _db: IDBDatabase | null = null;
-/** uid → flags（0 表示查询过但不在数据库） */
-let _pageCache = new Map<string, number>();
-
-/** 打开并返回 IndexedDB 连接 */
-export function getDB(retried = false): Promise<IDBDatabase> {
-  if (state.uninstalled) return Promise.reject(new Error('BiliBlock 已卸载'));
-  if (_db) return Promise.resolve(_db);
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'uid' });
-      }
-      if (!db.objectStoreNames.contains(FOLLOW_CACHE_STORE)) {
-        db.createObjectStore(FOLLOW_CACHE_STORE, { keyPath: 'uid' });
-      }
-    };
-    request.onsuccess = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result;
-      _db = db;
-      db.onversionchange = () => {
-        db.close();
-        _db = null;
-        loggers.core.warn('数据库在其他标签页被删除，连接已关闭');
-      };
-      resolve(db);
-    };
-    request.onerror = (event) => {
-      const error = (event.target as IDBOpenDBRequest).error;
-      // 本地残留了更高版本的旧数据库（IndexedDB 不支持降级打开）：
-      // 删除后按当前版本重建一次，避免脚本完全不可用
-      if (!retried && error?.name === 'VersionError') {
-        loggers.core.warn('检测到更高版本的旧数据库，正在删除并重建…');
-        const delReq = indexedDB.deleteDatabase(DB_NAME);
-        delReq.onsuccess = () => resolve(getDB(true));
-        delReq.onerror = () => reject(delReq.error ?? error);
-        delReq.onblocked = () => {
-          loggers.core.warn('旧数据库删除被阻塞，请关闭其他 B 站标签页后刷新');
-        };
-        return;
-      }
-      reject(error);
-    };
-  });
-}
-
-/** 批量查询 IndexedDB，返回命中的 UID → flags 映射 */
-export async function batchQuery(uids: string[]): Promise<Map<string, number>> {
-  const db = await getDB();
-  const tx = db.transaction(STORE_NAME, 'readonly');
-  const store = tx.objectStore(STORE_NAME);
-  const results = new Map<string, number>();
-  const promises = uids.map(
-    (uid) =>
-      new Promise<void>((resolveReq) => {
-        const req = store.get(uid);
-        req.onsuccess = () => {
-          if (req.result) results.set(uid, req.result.flags as number);
-          resolveReq();
-        };
-        req.onerror = () => resolveReq();
-      }),
-  );
-  await Promise.all(promises);
-  return results;
-}
-
-/**
- * 收集页面上所有 UID（或使用传入的 UID 列表），批量查 DB，更新缓存。
- */
-export async function refreshPageCache(uids?: Iterable<string>): Promise<void> {
-  // 1. 收集页面上所有 UID（去重）
-  const seenUids = uids ?? collectPageUids(document);
-  // 2. 过滤出未缓存的
-  const uncached: string[] = [];
-  for (const uid of seenUids) {
-    if (!_pageCache.has(uid)) {
-      uncached.push(uid);
-    }
-  }
-  if (uncached.length === 0) return;
-  // 3. 批量查询
-  const dbResults = await batchQuery(uncached);
-  let hits = 0;
-  for (const uid of uncached) {
-    const flags = dbResults.get(uid) ?? 0;
-    _pageCache.set(uid, flags);
-    if (flags) hits++;
-  }
-  loggers.core.debug(`缓存刷新：查 DB ${uncached.length} 条，命中 ${hits} 条`);
-}
-
-/** 从缓存中读取标记位 */
-export function getUidFlags(uid: string): number {
-  return _pageCache.get(uid) ?? 0;
-}
-
-/** 使指定 UID 的缓存失效（下次查询会重新读库） */
-export function invalidateCache(uids: Iterable<string>): void {
-  for (const uid of uids) _pageCache.delete(uid);
-}
-
-/**
- * 强制刷新指定 UID 的缓存（供 UI、云同步、多标签页同步使用）。
- * 调用后这些 UID 的最新标记会写入缓存，随后的屏蔽扫描会立即生效。
- */
-export async function refreshUids(uids: Iterable<string>): Promise<void> {
-  const list = Array.from(uids);
-  invalidateCache(list);
-  await refreshPageCache(list);
-}
 
 export type FlagMode = 'add' | 'set';
 
@@ -148,11 +34,12 @@ export function normalizeFlags(flags: number): number {
 /**
  * 添加 UID 到 IndexedDB，应用层保证互斥：block 和 whitelist 不能共存。
  * mode：添加标记(add) 还是 覆盖(set)，默认 add
+ * 写入成功后会立即重扫当前页面，让新标记当场生效。
  */
 export async function addUid(uid: string, flags: number, mode: FlagMode = 'add'): Promise<void> {
   if (state.uninstalled) return;
   const db = await getDB();
-  return new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
     // 读取现有标记
@@ -165,13 +52,20 @@ export async function addUid(uid: string, flags: number, mode: FlagMode = 'add')
       // 3. 在同一个事务里做 put，并等待完成
       const putReq = store.put({ uid, flags: newFlags });
       putReq.onsuccess = () => {
-        _pageCache.set(uid, newFlags);
+        setUidFlags(uid, newFlags);
         resolve();
       };
       putReq.onerror = () => reject(putReq.error);
     };
     getReq.onerror = () => reject(getReq.error);
   });
+
+  // 立即重扫当前页面，使屏蔽当场生效
+  try {
+    await rescanPage();
+  } catch (err) {
+    loggers.core.warn('添加标记后重扫页面失败，刷新页面后生效', err);
+  }
 }
 
 /** 从 IndexedDB 删除 UID 的某个标记位（不移除则删除整条记录） */
@@ -185,7 +79,7 @@ export async function removeUid(uid: string, flag: number | null = null): Promis
       // 删除整条记录
       const delReq = store.delete(uid);
       delReq.onsuccess = () => {
-        _pageCache.set(uid, 0);
+        setUidFlags(uid, 0);
         resolve();
       };
       delReq.onerror = () => reject(delReq.error);
@@ -200,14 +94,14 @@ export async function removeUid(uid: string, flag: number | null = null): Promis
       if (newFlags === 0) {
         const delReq = store.delete(uid);
         delReq.onsuccess = () => {
-          _pageCache.set(uid, 0);
+          setUidFlags(uid, 0);
           resolve();
         };
         delReq.onerror = () => reject(delReq.error);
       } else {
         const putReq = store.put({ uid, flags: newFlags });
         putReq.onsuccess = () => {
-          _pageCache.set(uid, newFlags);
+          setUidFlags(uid, newFlags);
           resolve();
         };
         putReq.onerror = () => reject(putReq.error);
@@ -272,11 +166,11 @@ export async function importUids(
       if (!plan) return;
       if (plan.clear) {
         store.clear();
-        _pageCache.clear();
+        clearPageCache();
       }
       for (const { uid, flags } of plan.puts) {
         store.put({ uid, flags });
-        _pageCache.set(uid, flags);
+        setUidFlags(uid, flags);
       }
     };
 
@@ -366,41 +260,4 @@ export function clearLocalStorage(): void {
     if (key && key.startsWith(LS_PREFIX)) keysToRemove.push(key);
   }
   keysToRemove.forEach((k) => localStorage.removeItem(k));
-}
-
-/** 清空内存页缓存 */
-export function clearPageCache(): void {
-  _pageCache.clear();
-}
-
-/** 关闭现有数据库连接 */
-export function closeDB(): void {
-  if (_db) {
-    _db.close();
-    _db = null;
-  }
-}
-
-/** 删除数据库（带超时保护，不无限等待） */
-export function deleteDatabase(timeoutMs = 5000): Promise<void> {
-  return new Promise((resolve) => {
-    const delReq = indexedDB.deleteDatabase(DB_NAME);
-    delReq.onsuccess = () => {
-      loggers.core.info('IndexedDB 数据库已删除');
-      resolve();
-    };
-    delReq.onerror = () => {
-      loggers.core.warn('数据库删除失败（可能已被删除），继续清理');
-      resolve();
-    };
-    delReq.onblocked = () => {
-      loggers.core.warn('数据库删除被阻塞（其他标签页可能持有连接），等待中…');
-    };
-    setTimeout(() => resolve(), timeoutMs); // 超时保护
-  });
-}
-
-/** 暴露页缓存（调试用） */
-export function getPageCache(): Map<string, number> {
-  return _pageCache;
 }

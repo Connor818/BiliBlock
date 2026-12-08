@@ -1,5 +1,4 @@
 import {
-  COMMENT_APP,
   COMMENT_REPLY,
   COMMENT_THREAD,
   USER_LINK_ATTR,
@@ -9,7 +8,7 @@ import {
 } from './selectors';
 
 /**
- * DOM 工具：Shadow DOM 穿透查找、UID 提取、容器定位、防抖与评论区等待。
+ * DOM 工具：Shadow DOM 穿透查找、UID 提取、容器定位与防抖。
  */
 
 /** 防抖：在连续调用时，只执行最后一次 */
@@ -19,44 +18,6 @@ export function debounce<T extends (...args: any[]) => void>(fn: T, delay: numbe
     clearTimeout(timer);
     timer = setTimeout(() => fn(...args), delay);
   }) as T;
-}
-
-/** 评论区是否已就绪（根组件存在且 Shadow DOM 已挂载） */
-function isCommentAppReady(): boolean {
-  const bc = document.querySelector(COMMENT_APP);
-  return !!(bc && bc.shadowRoot);
-}
-
-/**
- * 等待评论区组件就绪（根组件出现且 Shadow DOM 已挂载）。
- * 用 MutationObserver 监听 document（组件出现即返回），
- * 兜底轮询仅覆盖"自定义元素延迟升级"的罕见场景，超时返回 false。
- */
-export function waitForComments(timeout = 5000): Promise<boolean> {
-  return new Promise((resolve) => {
-    let observer: MutationObserver | undefined;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    let timeoutTimer: ReturnType<typeof setTimeout>;
-    let done = false;
-    const finish = (ok: boolean) => {
-      if (done) return;
-      done = true;
-      observer?.disconnect();
-      clearInterval(timer);
-      clearTimeout(timeoutTimer);
-      resolve(ok);
-    };
-    timeoutTimer = setTimeout(() => finish(false), timeout);
-    if (isCommentAppReady()) return finish(true);
-    observer = new MutationObserver(() => {
-      if (isCommentAppReady()) finish(true);
-    });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
-    // 兜底：自定义元素延迟升级时 attachShadow 不触发外层 observer
-    timer = setInterval(() => {
-      if (isCommentAppReady()) finish(true);
-    }, 300);
-  });
 }
 
 /**
@@ -110,12 +71,14 @@ export function findCommentContainer(linkElement: HTMLElement): HTMLElement | nu
   while (el) {
     const root = el.getRootNode() as ShadowRoot;
     el = root.host as HTMLElement | null; // 跳到上一层的宿主元素
+    // HTML 元素的 tagName 恒为大写，需与选择器常量（小写）统一大小写后比较
+    const tagName = el?.tagName.toLowerCase();
     // 优先匹配回复容器：命中回复用户时只删单条回复
-    if (el && el.tagName === COMMENT_REPLY) {
+    if (tagName === COMMENT_REPLY) {
       return el;
     }
     // 否则匹配整个评论线程：命中楼主时删除主评论 + 所有回复
-    if (el && el.tagName === COMMENT_THREAD) {
+    if (tagName === COMMENT_THREAD) {
       return el;
     }
   }

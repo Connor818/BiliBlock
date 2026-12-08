@@ -5,7 +5,7 @@ import {
   findCommentContainer,
   matchVideoContainer,
 } from './dom';
-import { getUidFlags, getPageCache } from './storage';
+import { getUidFlags, getPageCache } from './pageCache';
 import { COMMENT_APP, VIDEO_CONTAINERS, VIDEO_LIST_CONTAINERS } from './selectors';
 
 export interface DebugInspectResult {

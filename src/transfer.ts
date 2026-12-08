@@ -1,5 +1,5 @@
 import { FLAG_BLOCK_COMMENT, FLAG_BLOCK_VIDEO } from './constants';
-import { blockComments, blockVideos } from './core';
+import { rescanPage } from './rescan';
 import { loggers } from './logger';
 import {
   getAllUids,
@@ -126,8 +126,7 @@ export async function importData(
 
   if (options.rescan !== false) {
     try {
-      await blockComments();
-      await blockVideos();
+      await rescanPage();
     } catch (err) {
       loggers.core.warn('导入成功，但页面重新扫描失败，刷新页面后生效', err);
     }
